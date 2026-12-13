@@ -171,9 +171,15 @@ RunService.PreSimulation:Connect(function(dt)
     local interceptPos = Ball.Position + dir * (CFG.interceptDist or 5)
     local hrpPos = HRP.Position
     local flatTarget = Vector3.new(interceptPos.X, hrpPos.Y, interceptPos.Z)
-    local lerpAlpha = math.clamp((timeToHit ~= math.huge) and timeToHit or 0.5, 0.25, 0.75)
-    local newPos = hrpPos:Lerp(flatTarget, lerpAlpha)
-    HRP.CFrame = CFrame.new(newPos) * (HRP.CFrame - HRP.CFrame.Position)
+    local offset = flatTarget - hrpPos
+    if offset.Magnitude > 14 then
+      -- kacaktan donuste direkt isinlan, bekleme
+      HRP.CFrame = CFrame.new(flatTarget) * (HRP.CFrame - HRP.CFrame.Position)
+    elseif offset.Magnitude > 4 then
+      local lerpAlpha = math.clamp(((timeToHit ~= math.huge) and timeToHit or 0.5) * 0.5, 0.2, 0.6)
+      local newPos = hrpPos:Lerp(flatTarget, lerpAlpha)
+      HRP.CFrame = CFrame.new(newPos) * (HRP.CFrame - HRP.CFrame.Position)
+    end
   end
 
   --// 2) YON: karakteri topa cevir
