@@ -18,6 +18,7 @@ local Players = game:GetService("Players") or game:FindFirstDescendant("Players"
 local VirtualInputManager = game:GetService("VirtualInputManager") or game:FindFirstDescendant("VirtualInputManager")
 local Stats = game:GetService("Stats")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Player = Players.LocalPlayer
 
@@ -244,6 +245,7 @@ titleStroke.Thickness = 1.5
 titleStroke.Transparency = 0.4
 
 -- close button
+local reopenBtn
 local closeBtn = Instance.new("TextButton")
 closeBtn.AnchorPoint = Vector2.new(1, 0)
 closeBtn.Position = UDim2.new(1, -10, 0, 10)
@@ -261,7 +263,7 @@ closeBtn.MouseButton1Click:Connect(function()
 end)
 
 -- reopen floating button
-local reopenBtn = Instance.new("TextButton")
+reopenBtn = Instance.new("TextButton")
 reopenBtn.Name = "Reopen"
 reopenBtn.AnchorPoint = Vector2.new(0.5, 1)
 reopenBtn.Position = UDim2.new(0.5, 0, 1, -14)
