@@ -16,18 +16,40 @@ loadstring(game:HttpGet("https://scriptblox.com/raw/UPD-Blade-Ball-op-autoparry-
 local RunService = game:GetService("RunService") or game:FindFirstDescendant("RunService")
 local Players = game:GetService("Players") or game:FindFirstDescendant("Players")
 local VirtualInputManager = game:GetService("VirtualInputManager") or game:FindFirstDescendant("VirtualInputManager")
+local Stats = game:GetService("Stats")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Player = Players.LocalPlayer
 
---// AYARLAR (tepki / vurus hizi buradan ayarlanir)
-local HIT_WINDOW = 0.75    -- topa kalan tahmini sure (saniye). Buyut = daha erken vurur, kucult = daha gec
-local MIN_DISTANCE = 7     -- top bu mesafeye gelince sure hesabi olmasa bile vur (stud)
-local PARRY_COOLDOWN = 0.35 -- ayni topa tekrar vurmak icin min bekleme (saniye)
+--// ULTRA AYARLAR (menuden de degistirilebilir)
+getgenv()._apConfig = getgenv()._apConfig or {
+  enabled = true,
+  autoPos = true,
+  autoFace = true,
+  retry = true,
+  adSpam = true,
+  hitWindow = 0.95,
+  minDistance = 9,
+  cooldown = 0.18,
+  retryInterval = 0.08,
+  maxRetries = 6,
+  faceRange = 160,
+  positionWindow = 1.30,
+  positionRange = 90,
+  interceptDist = 5,
+  adSpeed = 140,
+  adInterval = 0.06,
+}
+local CFG = getgenv()._apConfig
 
 local parriedBall = nil
+local parryCount = 0
 local lastTarget = nil
 local lastParryAt = 0
 local connection = nil
+local adNextAt = 0
+local adSide = false
 
 local function GetBall()
   local balls = workspace:FindFirstChild("Balls")
@@ -46,6 +68,37 @@ local function ResetConnection()
   end
 end
 
+local function GetPing()
+  local ok, value = pcall(function()
+    return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+  end)
+  return (ok and type(value) == "number") and value or 0
+end
+
+local function DoClick()
+  pcall(function()
+    VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+    VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+  end)
+  if mouse1press then pcall(mouse1press) end
+  if mouse1release then pcall(mouse1release) end
+  if mouse1click then pcall(mouse1click) end
+end
+
+local function PressAD(keyName)
+  local enumKey = keyName == "A" and Enum.KeyCode.A or Enum.KeyCode.D
+  pcall(function()
+    VirtualInputManager:SendKeyEvent(true, enumKey, false, game)
+  end)
+  task.delay(0.035, function()
+    pcall(function()
+      VirtualInputManager:SendKeyEvent(false, enumKey, false, game)
+    end)
+  end)
+  if keypress then pcall(keypress, keyName == "A" and 0x41 or 0x44) end
+  if keyrelease then task.delay(0.035, function() pcall(keyrelease, keyName == "A" and 0x41 or 0x44) end) end
+end
+
 local ballsFolder = workspace:WaitForChild("Balls", 30)
 if ballsFolder then
   ballsFolder.ChildAdded:Connect(function()
@@ -54,12 +107,15 @@ if ballsFolder then
     ResetConnection()
     connection = Ball:GetAttributeChangedSignal("target"):Connect(function()
       parriedBall = nil
+      parryCount = 0
       lastTarget = nil
     end)
   end)
 end
 
 RunService.PreSimulation:Connect(function()
+  if CFG.enabled == false then return end
+
   local Ball = GetBall()
   local character = Player.Character
   local HRP = character and character:FindFirstChild("HumanoidRootPart")
@@ -68,29 +124,550 @@ RunService.PreSimulation:Connect(function()
   local zoomies = Ball:FindFirstChild("zoomies")
   if not zoomies then return end
 
-  local ok, speed = pcall(function() return zoomies.VectorVelocity.Magnitude end)
-  if not ok or not speed or speed <= 0 then return end
+  local velocity = zoomies.VectorVelocity
+  local speed = velocity.Magnitude
+  if speed <= 0 then return end
 
-  local distance = (HRP.Position - Ball.Position).Magnitude
+  local toPlayer = HRP.Position - Ball.Position
+  local distance = toPlayer.Magnitude
+  if distance <= 0 then return end
+
+  local closingSpeed = velocity:Dot(toPlayer.Unit)
+  local timeToHit = (closingSpeed > 0.5) and (distance / closingSpeed) or math.huge
+
   local target = Ball:GetAttribute("target")
-  local timeToHit = distance / speed
-
   if target ~= lastTarget then
     lastTarget = target
     if target ~= Player.Name then
       parriedBall = nil
+      parryCount = 0
     end
   end
 
-  local inWindow = timeToHit <= HIT_WINDOW or distance <= MIN_DISTANCE
+  if target ~= Player.Name then return end
 
-  if target == Player.Name
-    and parriedBall ~= Ball
-    and inWindow
-    and (tick() - lastParryAt) >= PARRY_COOLDOWN then
+  --// A/D SPAM: top cok hizlaninca otomatik saga-sola spam
+  if CFG.adSpam and speed >= (CFG.adSpeed or 140) and tick() >= adNextAt then
+    adNextAt = tick() + (CFG.adInterval or 0.06)
+    adSide = not adSide
+    PressAD(adSide and "D" or "A")
+  end
 
-    VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-    parriedBall = Ball
+  --// 1) POZISYON: top yolunun onune gec (gec kalma fix)
+  if CFG.autoPos and (timeToHit <= (CFG.positionWindow or 1.3) or distance <= (CFG.positionRange or 90)) then
+    local dir = velocity.Unit
+    local interceptPos = Ball.Position + dir * (CFG.interceptDist or 5)
+    local hrpPos = HRP.Position
+    local flatTarget = Vector3.new(interceptPos.X, hrpPos.Y, interceptPos.Z)
+    local lerpAlpha = math.clamp((timeToHit ~= math.huge) and timeToHit or 0.5, 0.25, 0.75)
+    local newPos = hrpPos:Lerp(flatTarget, lerpAlpha)
+    HRP.CFrame = CFrame.new(newPos) * (HRP.CFrame - HRP.CFrame.Position)
+  end
+
+  --// 2) YON: karakteri topa cevir
+  if CFG.autoFace and distance <= (CFG.faceRange or 160) then
+    local hrpPos = HRP.Position
+    local flatBall = Vector3.new(Ball.Position.X, hrpPos.Y, Ball.Position.Z)
+    local lookVec = flatBall - hrpPos
+    if lookVec.Magnitude > 0.1 then
+      HRP.CFrame = CFrame.lookAt(hrpPos, flatBall)
+    end
+  end
+
+  --// 3) VURUS: ping telafili + retry (ULTRA: daha erken + daha sik)
+  local ping = GetPing() / 1000
+  local effectiveWindow = (CFG.hitWindow or 0.95) + math.clamp(ping * 0.8, 0, 0.30)
+  local minDist = CFG.minDistance or 9
+  local inWindow = timeToHit <= effectiveWindow
+    or distance <= minDist
+    or (distance <= minDist * 2 and closingSpeed > 0)
+
+  if parriedBall ~= Ball then
+    if inWindow and (tick() - lastParryAt) >= (CFG.cooldown or 0.18) then
+      DoClick()
+      parriedBall = Ball
+      parryCount = 1
+      lastParryAt = tick()
+    end
+  elseif CFG.retry and inWindow and parryCount < (CFG.maxRetries or 6)
+    and (tick() - lastParryAt) >= (CFG.retryInterval or 0.08) then
+    DoClick()
+    parryCount = parryCount + 1
     lastParryAt = tick()
+  end
+end)
+
+--// ==================== ULTRA HUB MENU ====================
+pcall(function()
+  local old = getgenv()._ultraHubGui
+  if old then old:Destroy() end
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "UltraHub"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local guiParent = LocalPlayer:WaitForChild("PlayerGui")
+pcall(function() if type(gethui) == "function" then guiParent = gethui() end end)
+gui.Parent = guiParent
+getgenv()._ultraHubGui = gui
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
+main.Size = UDim2.fromOffset(560, 400)
+main.BackgroundColor3 = Color3.fromRGB(16, 10, 28)
+main.BorderSizePixel = 0
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 16)
+local mainStroke = Instance.new("UIStroke", main)
+mainStroke.Color = Color3.fromRGB(150, 80, 255)
+mainStroke.Thickness = 2
+mainStroke.Transparency = 0.15
+local mainGrad = Instance.new("UIGradient", main)
+mainGrad.Color = ColorSequence.new(Color3.fromRGB(26, 14, 46), Color3.fromRGB(14, 8, 26))
+mainGrad.Rotation = 90
+
+-- title
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position = UDim2.fromOffset(16, 10)
+title.Size = UDim2.new(1, -90, 0, 30)
+title.Font = Enum.Font.GothamBold
+title.Text = "ULTRA HUB"
+title.TextColor3 = Color3.fromRGB(200, 140, 255)
+title.TextSize = 20
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+local titleStroke = Instance.new("UIStroke", title)
+titleStroke.Color = Color3.fromRGB(120, 50, 220)
+titleStroke.Thickness = 1.5
+titleStroke.Transparency = 0.4
+
+-- close button
+local reopenBtn
+local closeBtn = Instance.new("TextButton")
+closeBtn.AnchorPoint = Vector2.new(1, 0)
+closeBtn.Position = UDim2.new(1, -10, 0, 10)
+closeBtn.Size = UDim2.fromOffset(30, 30)
+closeBtn.BackgroundColor3 = Color3.fromRGB(60, 20, 90)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.TextSize = 15
+closeBtn.Parent = main
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+closeBtn.MouseButton1Click:Connect(function()
+  main.Visible = false
+  reopenBtn.Visible = true
+end)
+
+-- reopen floating button
+reopenBtn = Instance.new("TextButton")
+reopenBtn.Name = "Reopen"
+reopenBtn.AnchorPoint = Vector2.new(0.5, 1)
+reopenBtn.Position = UDim2.new(0.5, 0, 1, -14)
+reopenBtn.Size = UDim2.fromOffset(140, 36)
+reopenBtn.BackgroundColor3 = Color3.fromRGB(40, 18, 66)
+reopenBtn.Font = Enum.Font.GothamBold
+reopenBtn.Text = "ULTRA HUB"
+reopenBtn.TextColor3 = Color3.fromRGB(210, 160, 255)
+reopenBtn.TextSize = 13
+reopenBtn.Visible = false
+reopenBtn.Parent = gui
+Instance.new("UICorner", reopenBtn).CornerRadius = UDim.new(0, 10)
+local rbStroke = Instance.new("UIStroke", reopenBtn)
+rbStroke.Color = Color3.fromRGB(150, 80, 255)
+rbStroke.Thickness = 1.5
+reopenBtn.MouseButton1Click:Connect(function()
+  main.Visible = true
+  reopenBtn.Visible = false
+end)
+
+-- particles (mor/parcacikli)
+local particleLayer = Instance.new("Frame")
+particleLayer.Name = "Particles"
+particleLayer.Size = UDim2.fromScale(1, 1)
+particleLayer.BackgroundTransparency = 1
+particleLayer.ClipsDescendants = true
+particleLayer.ZIndex = 1
+particleLayer.Parent = main
+
+local particles = {}
+for i = 1, 26 do
+  local p = Instance.new("Frame")
+  p.Size = UDim2.fromOffset(2 + math.random(0, 3), 2 + math.random(0, 3))
+  p.Position = UDim2.fromScale(math.random(), math.random())
+  p.BackgroundColor3 = Color3.fromRGB(140 + math.random(0, 115), 60 + math.random(0, 80), 255)
+  p.BackgroundTransparency = 0.25 + math.random() * 0.45
+  p.BorderSizePixel = 0
+  p.ZIndex = 1
+  p.Parent = particleLayer
+  Instance.new("UICorner", p).CornerRadius = UDim.new(1, 0)
+  particles[#particles + 1] = {
+    frame = p,
+    speed = 12 + math.random(0, 26),
+    drift = (math.random() - 0.5) * 14,
+    phase = math.random() * 6.28,
+  }
+end
+RunService.Heartbeat:Connect(function(dt)
+  local h = math.max(particleLayer.AbsoluteSize.Y, 1)
+  local w = math.max(particleLayer.AbsoluteSize.X, 1)
+  for _, pt in ipairs(particles) do
+    local pos = pt.frame.Position
+    local ny = pos.Y.Scale - (pt.speed * dt) / h
+    local nx = pos.X.Scale + math.sin(os.clock() * 1.5 + pt.phase) * pt.drift * dt / w
+    if ny < -0.05 then
+      ny = 1.05
+      nx = math.random() * 0.9 + 0.05
+    end
+    pt.frame.Position = UDim2.fromScale(math.clamp(nx, 0, 1), math.clamp(ny, 0, 1))
+  end
+end)
+
+-- tab bar
+local tabAuto = Instance.new("TextButton")
+tabAuto.Position = UDim2.fromOffset(12, 46)
+tabAuto.Size = UDim2.fromOffset(160, 32)
+tabAuto.BackgroundColor3 = Color3.fromRGB(70, 30, 110)
+tabAuto.Font = Enum.Font.GothamBold
+tabAuto.Text = "AUTO PARRY"
+tabAuto.TextColor3 = Color3.fromRGB(255, 255, 255)
+tabAuto.TextSize = 12
+tabAuto.Parent = main
+Instance.new("UICorner", tabAuto).CornerRadius = UDim.new(0, 8)
+
+local tabChanger = Instance.new("TextButton")
+tabChanger.Position = UDim2.fromOffset(180, 46)
+tabChanger.Size = UDim2.fromOffset(160, 32)
+tabChanger.BackgroundColor3 = Color3.fromRGB(35, 20, 55)
+tabChanger.Font = Enum.Font.GothamBold
+tabChanger.Text = "CHANGER"
+tabChanger.TextColor3 = Color3.fromRGB(190, 160, 220)
+tabChanger.TextSize = 12
+tabChanger.Parent = main
+Instance.new("UICorner", tabChanger).CornerRadius = UDim.new(0, 8)
+
+local function styleTab(btn, active)
+  btn.BackgroundColor3 = active and Color3.fromRGB(95, 40, 150) or Color3.fromRGB(35, 20, 55)
+  btn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 160, 220)
+end
+
+-- content frames
+local contentAuto = Instance.new("Frame")
+contentAuto.Position = UDim2.fromOffset(12, 88)
+contentAuto.Size = UDim2.new(1, -24, 1, -100)
+contentAuto.BackgroundTransparency = 1
+contentAuto.Parent = main
+
+local contentChanger = Instance.new("Frame")
+contentChanger.Position = UDim2.fromOffset(12, 88)
+contentChanger.Size = UDim2.new(1, -24, 1, -100)
+contentChanger.BackgroundTransparency = 1
+contentChanger.Visible = false
+contentChanger.Parent = main
+
+-- helpers
+local function MakeLabel(parent, y, text, size)
+  local l = Instance.new("TextLabel")
+  l.BackgroundTransparency = 1
+  l.Position = UDim2.fromOffset(6, y)
+  l.Size = UDim2.new(1, -12, 0, 22)
+  l.Font = Enum.Font.GothamMedium
+  l.Text = text
+  l.TextColor3 = Color3.fromRGB(215, 195, 240)
+  l.TextSize = size or 12
+  l.TextXAlignment = Enum.TextXAlignment.Left
+  l.Parent = parent
+  return l
+end
+
+local function MakeToggle(parent, y, text, key)
+  local row = Instance.new("TextButton")
+  row.Position = UDim2.fromOffset(0, y)
+  row.Size = UDim2.new(1, 0, 0, 30)
+  row.BackgroundTransparency = 1
+  row.Text = ""
+  row.AutoButtonColor = false
+  row.Parent = parent
+
+  local lbl = Instance.new("TextLabel")
+  lbl.BackgroundTransparency = 1
+  lbl.Position = UDim2.fromOffset(6, 0)
+  lbl.Size = UDim2.new(1, -70, 1, 0)
+  lbl.Font = Enum.Font.GothamMedium
+  lbl.Text = text
+  lbl.TextColor3 = Color3.fromRGB(215, 195, 240)
+  lbl.TextSize = 12
+  lbl.TextXAlignment = Enum.TextXAlignment.Left
+  lbl.Parent = row
+
+  local pill = Instance.new("Frame")
+  pill.AnchorPoint = Vector2.new(1, 0.5)
+  pill.Position = UDim2.new(1, -8, 0.5, 0)
+  pill.Size = UDim2.fromOffset(46, 22)
+  pill.BackgroundColor3 = Color3.fromRGB(45, 25, 70)
+  pill.BorderSizePixel = 0
+  pill.Parent = row
+  Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+
+  local knob = Instance.new("Frame")
+  knob.Size = UDim2.fromOffset(16, 16)
+  knob.Position = UDim2.fromOffset(3, 3)
+  knob.BackgroundColor3 = Color3.fromRGB(120, 120, 130)
+  knob.BorderSizePixel = 0
+  knob.Parent = pill
+  Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+  local function refresh()
+    local on = CFG[key] ~= false
+    TweenService:Create(knob, TweenInfo.new(0.15), {
+      Position = on and UDim2.fromOffset(27, 3) or UDim2.fromOffset(3, 3),
+      BackgroundColor3 = on and Color3.fromRGB(160, 80, 255) or Color3.fromRGB(120, 120, 130),
+    }):Play()
+    pill.BackgroundColor3 = on and Color3.fromRGB(80, 35, 130) or Color3.fromRGB(45, 25, 70)
+  end
+  refresh()
+
+  row.MouseButton1Click:Connect(function()
+    CFG[key] = not (CFG[key] ~= false)
+    refresh()
+  end)
+  return row
+end
+
+local function MakeStepper(parent, y, text, key, step, minV, maxV, decimals)
+  local row = Instance.new("Frame")
+  row.Position = UDim2.fromOffset(0, y)
+  row.Size = UDim2.new(1, 0, 0, 30)
+  row.BackgroundTransparency = 1
+  row.Parent = parent
+
+  local lbl = Instance.new("TextLabel")
+  lbl.BackgroundTransparency = 1
+  lbl.Position = UDim2.fromOffset(6, 0)
+  lbl.Size = UDim2.new(0.55, 0, 1, 0)
+  lbl.Font = Enum.Font.GothamMedium
+  lbl.Text = text
+  lbl.TextColor3 = Color3.fromRGB(215, 195, 240)
+  lbl.TextSize = 12
+  lbl.TextXAlignment = Enum.TextXAlignment.Left
+  lbl.Parent = row
+
+  local function fmt(v)
+    if decimals and decimals > 0 then
+      return string.format("%0." .. decimals .. "f", v)
+    end
+    return tostring(math.floor(v + 0.5))
+  end
+
+  local valLbl = Instance.new("TextLabel")
+  valLbl.BackgroundTransparency = 1
+  valLbl.AnchorPoint = Vector2.new(0.5, 0)
+  valLbl.Position = UDim2.new(0.72, 0, 0, 0)
+  valLbl.Size = UDim2.fromOffset(60, 30)
+  valLbl.Font = Enum.Font.GothamBold
+  valLbl.TextColor3 = Color3.fromRGB(220, 170, 255)
+  valLbl.TextSize = 13
+  valLbl.Parent = row
+
+  local function refresh()
+    valLbl.Text = fmt(CFG[key])
+  end
+  refresh()
+
+  local function mkBtn(x, w, txt, delta)
+    local b = Instance.new("TextButton")
+    b.Position = UDim2.new(x, 0, 0, 4)
+    b.Size = UDim2.fromOffset(w, 22)
+    b.BackgroundColor3 = Color3.fromRGB(60, 28, 100)
+    b.Font = Enum.Font.GothamBold
+    b.Text = txt
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.TextSize = 13
+    b.Parent = row
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    b.MouseButton1Click:Connect(function()
+      local nv = math.clamp((CFG[key] or 0) + delta, minV, maxV)
+      CFG[key] = nv
+      refresh()
+    end)
+  end
+  mkBtn(0.80, 30, "-", -step)
+  mkBtn(0.87, 30, "+", step)
+  return row
+end
+
+-- AUTO PARRY tab icerigi
+local y = 0
+MakeToggle(contentAuto, y, "Auto Parry (ana ac/kapa)", "enabled"); y = y + 34
+MakeToggle(contentAuto, y, "Auto Position (topun onune gec)", "autoPos"); y = y + 34
+MakeToggle(contentAuto, y, "Auto Face (topa bak)", "autoFace"); y = y + 34
+MakeToggle(contentAuto, y, "Retry (tik kaybolursa tekrar)", "retry"); y = y + 34
+MakeToggle(contentAuto, y, "A/D Spam (top cok hizlaninca)", "adSpam"); y = y + 34
+MakeLabel(contentAuto, y + 4, "--- AYARLAR ---", 11); y = y + 28
+MakeStepper(contentAuto, y, "Hit Window (sn)", "hitWindow", 0.05, 0.3, 1.4, 2); y = y + 34
+MakeStepper(contentAuto, y, "Min Distance (stud)", "minDistance", 1, 3, 20, 0); y = y + 34
+MakeStepper(contentAuto, y, "Cooldown (sn)", "cooldown", 0.05, 0.05, 1.0, 2); y = y + 34
+MakeStepper(contentAuto, y, "A/D Spam Hizi (stud/sn)", "adSpeed", 10, 60, 400, 0); y = y + 34
+MakeStepper(contentAuto, y, "A/D Spam Araligi (sn)", "adInterval", 0.01, 0.02, 0.3, 2); y = y + 34
+MakeStepper(contentAuto, y, "Position Window (sn)", "positionWindow", 0.1, 0.4, 2.5, 1); y = y + 34
+MakeStepper(contentAuto, y, "Intercept Dist (stud)", "interceptDist", 1, 1, 15, 0); y = y + 34
+
+-- CHANGER tab icerigi
+local CHANGER_FOLDER = "UltraHub"
+local CHANGER_FILE = "UltraHub/changer.lua"
+
+local function changerPersistSave(code)
+  pcall(function()
+    if isfolder and makefolder and not isfolder(CHANGER_FOLDER) then makefolder(CHANGER_FOLDER) end
+    if writefile then writefile(CHANGER_FILE, code or "") end
+  end)
+end
+
+local function changerPersistLoad()
+  local code = nil
+  pcall(function()
+    if isfile and isfile(CHANGER_FILE) then
+      code = readfile(CHANGER_FILE)
+    end
+  end)
+  return code
+end
+
+MakeLabel(contentChanger, 0, "Kodu asagidaki kutuya yapistir, sonra CALISTIR'a bas.", 11)
+
+local codeBox = Instance.new("TextBox")
+codeBox.Position = UDim2.fromOffset(4, 26)
+codeBox.Size = UDim2.new(1, -8, 1, -110)
+codeBox.BackgroundColor3 = Color3.fromRGB(10, 6, 20)
+codeBox.BorderSizePixel = 0
+codeBox.Font = Enum.Font.Code
+codeBox.TextSize = 11
+codeBox.TextColor3 = Color3.fromRGB(190, 220, 255)
+codeBox.TextXAlignment = Enum.TextXAlignment.Left
+codeBox.TextYAlignment = Enum.TextYAlignment.Top
+codeBox.TextWrapped = true
+codeBox.ClearTextOnFocus = false
+codeBox.PlaceholderText = "-- changer kodunu buraya yapistir --"
+codeBox.PlaceholderColor3 = Color3.fromRGB(110, 90, 150)
+codeBox.Parent = contentChanger
+Instance.new("UICorner", codeBox).CornerRadius = UDim.new(0, 8)
+local cbStroke = Instance.new("UIStroke", codeBox)
+cbStroke.Color = Color3.fromRGB(120, 60, 200)
+cbStroke.Thickness = 1
+cbStroke.Transparency = 0.4
+
+local savedChanger = changerPersistLoad()
+if type(savedChanger) == "string" and #savedChanger > 10 then
+  codeBox.Text = savedChanger
+end
+
+local changerStatus = Instance.new("TextLabel")
+changerStatus.BackgroundTransparency = 1
+changerStatus.Position = UDim2.new(0, 6, 1, -76)
+changerStatus.Size = UDim2.new(1, -12, 0, 20)
+changerStatus.Font = Enum.Font.GothamMedium
+changerStatus.Text = "Hazir"
+changerStatus.TextColor3 = Color3.fromRGB(170, 150, 200)
+changerStatus.TextSize = 11
+changerStatus.TextXAlignment = Enum.TextXAlignment.Left
+changerStatus.Parent = contentChanger
+
+local function setChangerStatus(text, color)
+  changerStatus.Text = text
+  changerStatus.TextColor3 = color or Color3.fromRGB(170, 150, 200)
+end
+
+local function RunChanger()
+  local code = codeBox.Text
+  if type(code) ~= "string" or #code < 10 then
+    setChangerStatus("Once kod yapistir!", Color3.fromRGB(255, 120, 120))
+    return
+  end
+  getgenv()._changerCode = code
+  changerPersistSave(code)
+  setChangerStatus("Calistiriliyor...", Color3.fromRGB(220, 170, 255))
+  task.spawn(function()
+    local fn, err = loadstring(code)
+    if not fn then
+      setChangerStatus("HATA: " .. tostring(err), Color3.fromRGB(255, 120, 120))
+      return
+    end
+    local ok, runErr = pcall(fn)
+    if ok then
+      setChangerStatus("AKTIF - changer calisiyor", Color3.fromRGB(120, 255, 170))
+    else
+      setChangerStatus("HATA: " .. tostring(runErr), Color3.fromRGB(255, 120, 120))
+    end
+  end)
+end
+
+local runBtn = Instance.new("TextButton")
+runBtn.Position = UDim2.new(0.5, -110, 1, -52)
+runBtn.Size = UDim2.fromOffset(105, 34)
+runBtn.BackgroundColor3 = Color3.fromRGB(95, 40, 160)
+runBtn.Font = Enum.Font.GothamBold
+runBtn.Text = "CALISTIR"
+runBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+runBtn.TextSize = 13
+runBtn.Parent = contentChanger
+Instance.new("UICorner", runBtn).CornerRadius = UDim.new(0, 8)
+runBtn.MouseButton1Click:Connect(RunChanger)
+
+local saveBtn = Instance.new("TextButton")
+saveBtn.Position = UDim2.new(0.5, 5, 1, -52)
+saveBtn.Size = UDim2.fromOffset(105, 34)
+saveBtn.BackgroundColor3 = Color3.fromRGB(45, 25, 75)
+saveBtn.Font = Enum.Font.GothamBold
+saveBtn.Text = "KAYDET"
+saveBtn.TextColor3 = Color3.fromRGB(220, 200, 255)
+saveBtn.TextSize = 13
+saveBtn.Parent = contentChanger
+Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 8)
+saveBtn.MouseButton1Click:Connect(function()
+  changerPersistSave(codeBox.Text)
+  setChangerStatus("Kaydedildi", Color3.fromRGB(120, 255, 170))
+end)
+
+-- tab switching
+local function selectTab(which)
+  local auto = which == "auto"
+  contentAuto.Visible = auto
+  contentChanger.Visible = not auto
+  styleTab(tabAuto, auto)
+  styleTab(tabChanger, not auto)
+end
+tabAuto.MouseButton1Click:Connect(function() selectTab("auto") end)
+tabChanger.MouseButton1Click:Connect(function() selectTab("changer") end)
+selectTab("auto")
+
+-- drag support
+local dragging = false
+local dragStart, startPos
+title.InputBegan:Connect(function(input)
+  if input.UserInputType == Enum.UserInputType.MouseButton1 then
+    dragging = true
+    dragStart = input.Position
+    startPos = main.Position
+  end
+end)
+UserInputService.InputChanged:Connect(function(input)
+  if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+    local delta = input.Position - dragStart
+    main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+  end
+end)
+UserInputService.InputEnded:Connect(function(input)
+  if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+--// MENU TUS KISAYOLU: RightShift veya Insert ile ac/kapat
+UserInputService.InputBegan:Connect(function(input, processed)
+  if processed then return end
+  if input.KeyCode == Enum.KeyCode.RightShift or input.KeyCode == Enum.KeyCode.Insert then
+    main.Visible = not main.Visible
+    reopenBtn.Visible = not main.Visible
   end
 end)
