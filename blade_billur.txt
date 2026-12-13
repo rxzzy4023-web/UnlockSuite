@@ -1,500 +1,68 @@
--- ============================================================
--- UnlockSuite — Bağımsız Menü
--- Ana script'in getgenv() fonksiyonlarını kullanır
--- ============================================================
-task.spawn(function()
-    local Players          = game:GetService("Players")
-    local ReplicatedStorage= game:GetService("ReplicatedStorage")
-    local UserInputService = game:GetService("UserInputService")
-    local LocalPlayer      = Players.LocalPlayer
+local starterGUI = game:GetService("StarterGui")
+local player = game.Players.LocalPlayer
 
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg and pg:FindFirstChild("UnlockSuiteMenu") then
-        pg.UnlockSuiteMenu:Destroy()
+wait(1)
+
+starterGUI:SetCore("SendNotification", {
+	Title = "NoEnemiesHub",
+	Text = "Auto Parry Executed (We also added visualizer.)",
+	Icon = "rbxassetid://135351041318579",
+	Duration = 10,
+        Button1 = "OK"
+})
+
+loadstring(game:HttpGet("https://scriptblox.com/raw/UPD-Blade-Ball-op-autoparry-with-visualizer-8652"))()
+
+local RunService = game:GetService("RunService") or game:FindFirstDescendant("RunService")
+local Players = game:GetService("Players") or game:FindFirstDescendant("Players")
+local VirtualInputManager = game:GetService("VirtualInputManager") or game:FindFirstDescendant("VirtualInputManager")
+
+local Player = Players.LocalPlayer
+
+local Cooldown = tick()
+local IsParried = false
+local Connection = nil
+
+local function GetBall()
+  for _, Ball in ipairs(workspace.Balls:GetChildren()) do
+    if Ball:GetAttribute("realBall") then
+      return Ball
     end
+  end
+end
 
-    local T = {
-        bg        = Color3.fromRGB(14, 22, 42),
-        bgSoft    = Color3.fromRGB(24, 36, 62),
-        primary   = Color3.fromRGB(31, 86, 175),
-        accent    = Color3.fromRGB(120, 180, 255),
-        text      = Color3.fromRGB(240, 245, 255),
-        textDim   = Color3.fromRGB(150, 165, 195),
-        success   = Color3.fromRGB(80, 200, 120),
-        font      = Enum.Font.FredokaOne,
-        fontMono  = Enum.Font.Gotham,
-    }
-
-    local function corner(parent, r)
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, r or 10)
-        c.Parent = parent
+local function ResetConnection()
+    if Connection then
+        Connection:Disconnect()
+        Connection = nil
     end
-    local function stroke(parent, color, thick, trans)
-        local s = Instance.new("UIStroke")
-        s.Color = color or T.accent
-        s.Thickness = thick or 1
-        s.Transparency = trans or 0.4
-        s.Parent = parent
-    end
+end
 
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "UnlockSuiteMenu"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 9999
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Parent = pg
-
-    local main = Instance.new("Frame")
-    main.Size = UDim2.fromOffset(640, 400)
-    main.Position = UDim2.new(0.5, -320, 0.5, -200)
-    main.BackgroundColor3 = T.bg
-    main.BorderSizePixel = 0
-    main.Parent = gui
-    corner(main, 14)
-    stroke(main, T.accent, 2, 0)
-
-    local grad = Instance.new("UIGradient")
-    grad.Color = ColorSequence.new(T.bgSoft, T.bg)
-    grad.Rotation = 90
-    grad.Parent = main
-
-    local header = Instance.new("Frame")
-    header.Size = UDim2.new(1, 0, 0, 44)
-    header.BackgroundColor3 = T.primary
-    header.BackgroundTransparency = 0.2
-    header.BorderSizePixel = 0
-    header.Parent = main
-    corner(header, 14)
-
-    local title = Instance.new("TextLabel")
-    title.Text = "⚔  UnlockSuite"
-    title.Font = T.font
-    title.TextSize = 22
-    title.TextColor3 = T.text
-    title.BackgroundTransparency = 1
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Position = UDim2.fromOffset(16, 0)
-    title.Size = UDim2.new(0, 300, 1, 0)
-    title.Parent = header
-
-    local closeBtn = Instance.new("TextButton")
-    closeBtn.Text = "✕"
-    closeBtn.Font = T.font
-    closeBtn.TextSize = 20
-    closeBtn.TextColor3 = T.text
-    closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
-    closeBtn.Size = UDim2.fromOffset(32, 32)
-    closeBtn.Position = UDim2.new(1, -40, 0, 6)
-    closeBtn.AutoButtonColor = false
-    closeBtn.Parent = header
-    corner(closeBtn, 8)
-
-    local sidebar = Instance.new("Frame")
-    sidebar.Size = UDim2.new(0, 140, 1, -56)
-    sidebar.Position = UDim2.fromOffset(8, 50)
-    sidebar.BackgroundColor3 = T.bgSoft
-    sidebar.BackgroundTransparency = 0.3
-    sidebar.BorderSizePixel = 0
-    sidebar.Parent = main
-    corner(sidebar, 8)
-
-    local content = Instance.new("Frame")
-    content.Size = UDim2.new(1, -160, 1, -56)
-    content.Position = UDim2.fromOffset(152, 50)
-    content.BackgroundTransparency = 1
-    content.Parent = main
-
-    -- Sürükleme
-    local dragging, dragStart, startPos
-    header.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            dragStart = input.Position
-            startPos = main.Position
-        end
+workspace.Balls.ChildAdded:Connect(function()
+    local Ball = GetBall()
+    if not Ball then return end
+    ResetConnection()
+    Connection = Ball:GetAttributeChangedSignal("target"):Connect(function()
+        Parried = false
     end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = input.Position - dragStart
-            main.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + d.X,
-                startPos.Y.Scale, startPos.Y.Offset + d.Y
-            )
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end)
+end)
 
-    local function clearContent()
-        for _, c in ipairs(content:GetChildren()) do c:Destroy() end
+RunService.PreSimulation:Connect(function()
+    local Ball, HRP = GetBall(), Player.Character.HumanoidRootPart
+    if not Ball or not HRP then
+      return
     end
-
-    local function makeSearch(parent, placeholder, onChange)
-        local box = Instance.new("TextBox")
-        box.PlaceholderText = "🔍  " .. placeholder
-        box.Font = T.fontMono
-        box.TextSize = 13
-        box.TextColor3 = T.text
-        box.PlaceholderColor3 = T.textDim
-        box.BackgroundColor3 = T.bgSoft
-        box.BorderSizePixel = 0
-        box.ClearTextOnFocus = false
-        box.Size = UDim2.new(1, 0, 0, 32)
-        box.Parent = parent
-        corner(box, 8)
-        stroke(box, T.accent, 1, 0.6)
-        box:GetPropertyChangedSignal("Text"):Connect(function() onChange(box.Text) end)
-        return box
+    
+    local Speed = Ball.zoomies.VectorVelocity.Magnitude
+    local Distance = (HRP.Position - Ball.Position).Magnitude
+    
+    if Ball:GetAttribute("target") == Player.Name and not Parried and Distance / Speed <= 0.55 then
+      VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+      Parried = true
+      Cooldown = tick()
+      
+      if (tick() - Cooldown) >= 1 then
+        Partied = false
+      end
     end
-
-    local function makeCard(parent, text, isActive, onClick)
-        local card = Instance.new("TextButton")
-        card.Text = ""
-        card.AutoButtonColor = false
-        card.BackgroundColor3 = isActive and T.primary or T.bgSoft
-        card.BorderSizePixel = 0
-        card.Size = UDim2.fromOffset(104, 56)
-        card.Parent = parent
-        corner(card, 8)
-        stroke(card, isActive and T.success or T.accent, isActive and 2 or 1, isActive and 0 or 0.6)
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Text = text
-        lbl.Font = T.fontMono
-        lbl.TextSize = 12
-        lbl.TextWrapped = true
-        lbl.TextColor3 = T.text
-        lbl.BackgroundTransparency = 1
-        lbl.Size = UDim2.new(1, -8, 1, -8)
-        lbl.Position = UDim2.fromOffset(4, 4)
-        lbl.Parent = card
-
-        card.MouseButton1Click:Connect(onClick)
-        return card
-    end
-
-    local function makeGrid(parent)
-        local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, 0, 1, -42)
-        scroll.Position = UDim2.fromOffset(0, 42)
-        scroll.BackgroundTransparency = 1
-        scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 4
-        scroll.ScrollBarImageColor3 = T.accent
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        scroll.Parent = parent
-        local grid = Instance.new("UIGridLayout")
-        grid.CellSize = UDim2.fromOffset(104, 56)
-        grid.CellPadding = UDim2.fromOffset(6, 6)
-        grid.SortOrder = Enum.SortOrder.LayoutOrder
-        grid.Parent = scroll
-        return scroll, grid
-    end
-
-    -- SWORDS
-    local function renderSwords()
-        clearContent()
-        local wrapper = Instance.new("Frame")
-        wrapper.Size = UDim2.fromScale(1, 1)
-        wrapper.BackgroundTransparency = 1
-        wrapper.Parent = content
-
-        local allSwords = {}
-        pcall(function()
-            local shared = ReplicatedStorage:FindFirstChild("Shared")
-            local ri = shared and shared:FindFirstChild("ReplicatedInstances")
-            local swordsModule = ri and ri:FindFirstChild("Swords")
-            if swordsModule and swordsModule:IsA("ModuleScript") then
-                local mod = require(swordsModule)
-                for name in pairs(mod) do
-                    if type(name) == "string" then table.insert(allSwords, name) end
-                end
-            end
-        end)
-        table.sort(allSwords)
-
-        if #allSwords == 0 then
-            local lbl = Instance.new("TextLabel")
-            lbl.Text = "Sword listesi yüklenemedi."
-            lbl.Font = T.fontMono
-            lbl.TextSize = 14
-            lbl.TextColor3 = T.textDim
-            lbl.BackgroundTransparency = 1
-            lbl.Size = UDim2.new(1, 0, 0, 30)
-            lbl.Parent = wrapper
-            return
-        end
-
-        local scroll, grid = makeGrid(wrapper)
-        local cards = {}
-
-        local function refresh(filter)
-            for _, c in ipairs(cards) do c:Destroy() end
-            cards = {}
-            local lower = filter and filter:lower() or ""
-            local order = 0
-            for _, name in ipairs(allSwords) do
-                if lower == "" or name:lower():find(lower, 1, true) then
-                    order = order + 1
-                    local active = (name == (getgenv().swordModel or ""))
-                    local card = makeCard(scroll, name, active, function()
-                        getgenv().swordModel      = name
-                        getgenv().swordAnimations = name
-                        getgenv().swordFX         = name
-                        getgenv().skinChanger     = true
-                        if getgenv().updateSword then pcall(getgenv().updateSword) end
-                        refresh(filter)
-                    end)
-                    card.LayoutOrder = order
-                    table.insert(cards, card)
-                end
-            end
-            grid.CanvasSize = UDim2.new(0, 0, 0, math.ceil(#cards / 5) * 62 + 8)
-        end
-
-        makeSearch(wrapper, "Sword ara...", refresh)
-        refresh("")
-    end
-
-    -- EXPLOSIONS
-    local function renderExplosions()
-        clearContent()
-        local wrapper = Instance.new("Frame")
-        wrapper.Size = UDim2.fromScale(1, 1)
-        wrapper.BackgroundTransparency = 1
-        wrapper.Parent = content
-
-        local all = {}
-        pcall(function()
-            local misc = ReplicatedStorage:FindFirstChild("Misc")
-            local folder = misc and misc:FindFirstChild("DataExplosions")
-            if folder then
-                for _, child in ipairs(folder:GetChildren()) do
-                    if child:IsA("Folder") or child:IsA("Configuration") then
-                        table.insert(all, child.Name)
-                    end
-                end
-            end
-        end)
-        table.sort(all)
-
-        if #all == 0 then
-            local lbl = Instance.new("TextLabel")
-            lbl.Text = "Explosion listesi bulunamadı."
-            lbl.Font = T.fontMono
-            lbl.TextSize = 14
-            lbl.TextColor3 = T.textDim
-            lbl.BackgroundTransparency = 1
-            lbl.Size = UDim2.new(1, 0, 0, 30)
-            lbl.Parent = wrapper
-            return
-        end
-
-        local scroll, grid = makeGrid(wrapper)
-        local cards = {}
-
-        local function refresh(filter)
-            for _, c in ipairs(cards) do c:Destroy() end
-            cards = {}
-            local lower = filter and filter:lower() or ""
-            local order = 0
-            for _, name in ipairs(all) do
-                if lower == "" or name:lower():find(lower, 1, true) then
-                    order = order + 1
-                    local active = (name == (getgenv().explosionFX or "") and getgenv().explosionChanger)
-                    local card = makeCard(scroll, name, active, function()
-                        getgenv().explosionFX = name
-                        getgenv().explosionChanger = true
-                        if getgenv().setExplosionChanger then
-                            pcall(getgenv().setExplosionChanger, name)
-                        elseif getgenv().updateExplosion then
-                            pcall(getgenv().updateExplosion)
-                        end
-                        refresh(filter)
-                    end)
-                    card.LayoutOrder = order
-                    table.insert(cards, card)
-                end
-            end
-            grid.CanvasSize = UDim2.new(0, 0, 0, math.ceil(#cards / 5) * 62 + 8)
-        end
-
-        makeSearch(wrapper, "Explosion ara...", refresh)
-        refresh("")
-    end
-
-    -- EMOTES
-    local function renderEmotes()
-        clearContent()
-        local wrapper = Instance.new("Frame")
-        wrapper.Size = UDim2.fromScale(1, 1)
-        wrapper.BackgroundTransparency = 1
-        wrapper.Parent = content
-
-        local all = getgenv().emoteNames or {}
-
-        if #all == 0 then
-            local lbl = Instance.new("TextLabel")
-            lbl.Text = "Emote listesi henüz hazır değil. Biraz bekle..."
-            lbl.Font = T.fontMono
-            lbl.TextSize = 13
-            lbl.TextColor3 = T.textDim
-            lbl.BackgroundTransparency = 1
-            lbl.Size = UDim2.new(1, 0, 0, 30)
-            lbl.Parent = wrapper
-            return
-        end
-
-        local scroll, grid = makeGrid(wrapper)
-        local cards = {}
-
-        local function refresh(filter)
-            for _, c in ipairs(cards) do c:Destroy() end
-            cards = {}
-            local lower = filter and filter:lower() or ""
-            local order = 0
-            for _, name in ipairs(all) do
-                if lower == "" or name:lower():find(lower, 1, true) then
-                    order = order + 1
-                    local active = (name == (getgenv().selectedEmote or ""))
-                    local card = makeCard(scroll, name, active, function()
-                        getgenv().selectedEmote = name
-                        if type(getgenv().playEmote) == "function" then
-                            pcall(getgenv().playEmote, name)
-                        end
-                        refresh(filter)
-                    end)
-                    card.LayoutOrder = order
-                    table.insert(cards, card)
-                end
-            end
-            grid.CanvasSize = UDim2.new(0, 0, 0, math.ceil(#cards / 5) * 62 + 8)
-        end
-
-        makeSearch(wrapper, "Emote ara...", refresh)
-        refresh("")
-    end
-
-    -- SETTINGS
-    local function renderSettings()
-        clearContent()
-        local wrapper = Instance.new("Frame")
-        wrapper.Size = UDim2.fromScale(1, 1)
-        wrapper.BackgroundTransparency = 1
-        wrapper.Parent = content
-
-        local rows = {
-            { name = "Skin Changer", get = function() return getgenv().skinChanger end,     set = function(v) getgenv().skinChanger = v end },
-            { name = "Explosion FX", get = function() return getgenv().explosionChanger end, set = function(v) getgenv().explosionChanger = v end },
-            { name = "Emote VFX",    get = function() return getgenv().emoteVFXEnabled end,  set = function(v) getgenv().emoteVFXEnabled = v end },
-        }
-
-        for i, row in ipairs(rows) do
-            local btn = Instance.new("TextButton")
-            btn.Text = ""
-            btn.AutoButtonColor = false
-            btn.BackgroundColor3 = T.bgSoft
-            btn.BorderSizePixel = 0
-            btn.Size = UDim2.new(1, -8, 0, 40)
-            btn.Position = UDim2.fromOffset(0, (i - 1) * 48)
-            btn.Parent = wrapper
-            corner(btn, 8)
-            stroke(btn, T.accent, 1, 0.6)
-
-            local nameLbl = Instance.new("TextLabel")
-            nameLbl.Text = row.name
-            nameLbl.Font = T.fontMono
-            nameLbl.TextSize = 14
-            nameLbl.TextColor3 = T.text
-            nameLbl.BackgroundTransparency = 1
-            nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-            nameLbl.Position = UDim2.fromOffset(12, 0)
-            nameLbl.Size = UDim2.new(0.6, 0, 1, 0)
-            nameLbl.Parent = btn
-
-            local stateLbl = Instance.new("TextLabel")
-            stateLbl.Font = T.font
-            stateLbl.TextSize = 14
-            stateLbl.BackgroundTransparency = 1
-            stateLbl.TextXAlignment = Enum.TextXAlignment.Right
-            stateLbl.Position = UDim2.new(0.6, 0, 0, 0)
-            stateLbl.Size = UDim2.new(0.4, -12, 1, 0)
-            stateLbl.Parent = btn
-
-            local function update()
-                local on = row.get() == true
-                stateLbl.Text = on and "● ON" or "○ OFF"
-                stateLbl.TextColor3 = on and T.success or T.textDim
-            end
-            update()
-
-            btn.MouseButton1Click:Connect(function()
-                row.set(not row.get())
-                update()
-            end)
-        end
-    end
-
-    local tabs = {
-        { id = "Swords",     icon = "🗡",  render = renderSwords },
-        { id = "Explosions", icon = "💥",  render = renderExplosions },
-        { id = "Emotes",     icon = "💃",  render = renderEmotes },
-        { id = "Settings",   icon = "⚙",   render = renderSettings },
-    }
-
-    local tabButtons = {}
-    local function switchTab(tab)
-        for id, btn in pairs(tabButtons) do
-            btn.BackgroundColor3 = (id == tab.id) and T.primary or T.bgSoft
-            for _, s in ipairs(btn:GetChildren()) do
-                if s:IsA("UIStroke") then
-                    s.Transparency = (id == tab.id) and 0 or 0.6
-                end
-            end
-        end
-        tab.render()
-    end
-
-    for i, tab in ipairs(tabs) do
-        local btn = Instance.new("TextButton")
-        btn.Text = "  " .. tab.icon .. "  " .. tab.id
-        btn.Font = T.font
-        btn.TextSize = 15
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.TextColor3 = T.text
-        btn.BackgroundColor3 = T.bgSoft
-        btn.AutoButtonColor = false
-        btn.Size = UDim2.new(1, -12, 0, 40)
-        btn.Position = UDim2.fromOffset(6, 6 + (i - 1) * 46)
-        btn.Parent = sidebar
-        corner(btn, 8)
-        stroke(btn, T.accent, 1, 0.6)
-        btn.MouseButton1Click:Connect(function() switchTab(tab) end)
-        tabButtons[tab.id] = btn
-    end
-
-    local visible = true
-    closeBtn.MouseButton1Click:Connect(function()
-        visible = false
-        main.Visible = false
-    end)
-
-    UserInputService.InputBegan:Connect(function(input, gp)
-        if gp then return end
-        if input.KeyCode == Enum.KeyCode.RightShift then
-            visible = not visible
-            main.Visible = visible
-        end
-    end)
-
-    getgenv().openUnlockSuiteMenu = function() visible = true; main.Visible = true end
-    getgenv().toggleUnlockSuiteMenu = function() visible = not visible; main.Visible = visible end
-
-    switchTab(tabs[1])
-    print("[UnlockSuite] Menü yüklendi. RightShift ile aç/kapa.")
 end)
