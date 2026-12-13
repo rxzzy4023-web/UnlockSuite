@@ -40,6 +40,8 @@ getgenv()._apConfig = getgenv()._apConfig or {
   interceptDist = 5,
   adSpeed = 140,
   adInterval = 0.06,
+  fleeSpeed = 95,
+  fleeTime = 0.35,
 }
 local CFG = getgenv()._apConfig
 
@@ -50,6 +52,8 @@ local lastParryAt = 0
 local connection = nil
 local adNextAt = 0
 local adSide = false
+local fleeUntil = 0
+local fleeDir = nil
 
 local function GetBall()
   local balls = workspace:FindFirstChild("Balls")
@@ -113,7 +117,8 @@ if ballsFolder then
   end)
 end
 
-RunService.PreSimulation:Connect(function()
+RunService.PreSimulation:Connect(function(dt)
+  dt = dt or (1/60)
   if CFG.enabled == false then return end
 
   local Ball = GetBall()
@@ -142,6 +147,13 @@ RunService.PreSimulation:Connect(function()
       parriedBall = nil
       parryCount = 0
     end
+  end
+
+  --// FLEE (vur-kac): parry sonrasi top baskasina gectiyse hemen uzaklas
+  if tick() < fleeUntil and fleeDir and target ~= Player.Name then
+    local hrpPos = HRP.Position
+    local newPos = hrpPos + fleeDir * (CFG.fleeSpeed or 95) * dt
+    HRP.CFrame = CFrame.new(newPos) * (HRP.CFrame - HRP.CFrame.Position)
   end
 
   if target ~= Player.Name then return end
@@ -194,6 +206,14 @@ RunService.PreSimulation:Connect(function()
       parriedBall = Ball
       parryCount = 1
       lastParryAt = tick()
+      -- vur-kac: topa ters yonde + rastgele sapma ile kac
+      local hrpPos = HRP.Position
+      local away = Vector3.new(hrpPos.X - Ball.Position.X, 0, hrpPos.Z - Ball.Position.Z)
+      if away.Magnitude < 0.1 then away = Vector3.new(0, 0, -1) end
+      away = away.Unit
+      local rot = CFrame.Angles(0, math.rad(math.random(-40, 40)), 0)
+      fleeDir = (rot * away).Unit
+      fleeUntil = tick() + (CFG.fleeTime or 0.35)
     end
   elseif CFG.retry and inWindow and parryCount < effMaxRetries
     and (tick() - lastParryAt) >= effRetryInterval then
