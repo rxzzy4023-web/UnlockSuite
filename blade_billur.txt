@@ -182,15 +182,21 @@ RunService.PreSimulation:Connect(function()
     or distance <= minDist
     or (distance <= minDist * 2 and closingSpeed > 0)
 
+  --// YAKIN DOPLUQ (dip dip): ekstra agresif spam, normal mesafede standart
+  local closeRange = distance <= 20
+  local effCooldown = closeRange and math.min(CFG.cooldown or 0.18, 0.08) or (CFG.cooldown or 0.18)
+  local effMaxRetries = closeRange and (CFG.maxRetries or 6) * 3 or (CFG.maxRetries or 6)
+  local effRetryInterval = closeRange and (CFG.retryInterval or 0.08) * 0.35 or (CFG.retryInterval or 0.08)
+
   if parriedBall ~= Ball then
-    if inWindow and (tick() - lastParryAt) >= (CFG.cooldown or 0.18) then
+    if inWindow and (tick() - lastParryAt) >= effCooldown then
       DoClick()
       parriedBall = Ball
       parryCount = 1
       lastParryAt = tick()
     end
-  elseif CFG.retry and inWindow and parryCount < (CFG.maxRetries or 6)
-    and (tick() - lastParryAt) >= (CFG.retryInterval or 0.08) then
+  elseif CFG.retry and inWindow and parryCount < effMaxRetries
+    and (tick() - lastParryAt) >= effRetryInterval then
     DoClick()
     parryCount = parryCount + 1
     lastParryAt = tick()
