@@ -26,6 +26,9 @@ local MIN_DISTANCE = 7       -- top bu mesafeye gelince sure hesabi olmasa bile 
 local PARRY_COOLDOWN = 0.30  -- ayni topa tekrar vurmak icin min bekleme (saniye)
 local RETRY_INTERVAL = 0.12  -- tiklandi ama top hala geliyorsa tekrar tiklama araligi
 local MAX_RETRIES = 4        -- top basina max tiklama sayisi
+local FACE_RANGE = 150       -- top seni hedefleyince bu mesafede karakteri topa cevir (stud)
+local POSITION_WINDOW = 0.9 -- top bu kadar surede gelecekse pozisyonu da topa gore duzelt (sn)
+local INTERCEPT_DIST = 4     -- topun onunde durulacak mesafe (stud)
 
 local parriedBall = nil
 local parryCount = 0
@@ -113,7 +116,28 @@ RunService.PreSimulation:Connect(function()
 
   if target ~= Player.Name then return end
 
-  -- ping telafisi: gecikme kadar erken tetikle
+  --// 1) POZISYON: top yaklasirken topun onune gec (arkadan/yanlardan kacirmayi onler)
+  if timeToHit <= POSITION_WINDOW or distance <= MIN_DISTANCE * 2 then
+    local dir = velocity.Unit
+    local interceptPos = Ball.Position + dir * INTERCEPT_DIST
+    local hrpPos = HRP.Position
+    local flatTarget = Vector3.new(interceptPos.X, hrpPos.Y, interceptPos.Z)
+    local lerpAlpha = math.clamp((timeToHit ~= math.huge) and timeToHit or 0.5, 0.2, 0.7)
+    local newPos = hrpPos:Lerp(flatTarget, lerpAlpha)
+    HRP.CFrame = CFrame.new(newPos) * (HRP.CFrame - HRP.CFrame.Position)
+  end
+
+  --// 2) YON: karakteri her zaman topa cevir (sirtin donuk kalmasin)
+  if distance <= FACE_RANGE then
+    local hrpPos = HRP.Position
+    local flatBall = Vector3.new(Ball.Position.X, hrpPos.Y, Ball.Position.Z)
+    local lookVec = flatBall - hrpPos
+    if lookVec.Magnitude > 0.1 then
+      HRP.CFrame = CFrame.lookAt(hrpPos, flatBall)
+    end
+  end
+
+  --// 3) VURUS: ping telafili + retry sistemli
   local ping = GetPing() / 1000
   local effectiveWindow = HIT_WINDOW + math.clamp(ping * 0.6, 0, 0.25)
 
@@ -127,7 +151,6 @@ RunService.PreSimulation:Connect(function()
       lastParryAt = tick()
     end
   elseif inWindow and parryCount < MAX_RETRIES and (tick() - lastParryAt) >= RETRY_INTERVAL then
-    -- ilk tik kaybolduysa / top hala geliyorsa tekrar dene
     DoClick()
     parryCount = parryCount + 1
     lastParryAt = tick()
