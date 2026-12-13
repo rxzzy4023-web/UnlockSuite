@@ -1,4 +1,4 @@
-﻿local starterGUI = game:GetService("StarterGui")
+local starterGUI = game:GetService("StarterGui")
 local player = game.Players.LocalPlayer
 
 wait(1)
